@@ -1,0 +1,7 @@
+# AutoCars 0.3 - ubah kedua nilai ini sebelum menjalankan server.
+# Email harus sama dengan email yang Anda gunakan ketika daftar admin di /account.
+AUTO_ADMIN_EMAIL=owner@example.com
+# Generate kode rahasia acak: openssl rand -hex 32
+# Jangan pakai kode ini apa adanya pada server publik.
+AUTO_ADMIN_BOOTSTRAP_TOKEN=GANTI_DENGAN_KODE_ACAK_MINIMAL_32_KARAKTER
+# Jangan mengaktifkan AUTO_AUTH_MODE=trusted_proxy (khusus pengujian terkontrol).

@@ -1,6 +1,6 @@
 import {createSession,deleteSession,localIdentity,newSalt,passwordHash,secureEqual,setSessionCookie} from './local-auth';
 
-type Env={DB?:D1Database;AUTO_ADMIN_EMAIL?:string;AUTO_ADMIN_BOOTSTRAP_TOKEN?:string};
+type Env={DB?:D1Database;AUTO_ADMIN_EMAIL?:string;AUTO_ADMIN_BOOTSTRAP_TOKEN?:string;AUTO_PASSWORD_PEPPER?:string};
 type Actor={id:string|null;email:string|null;name?:string|null;isAdmin:boolean};
 const respond=(value:unknown,status=200,headers:Record<string,string>={})=>Response.json(value,{status,headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff',...headers}});
 const err=(status:number,message:string)=>respond({error:message},status);
@@ -19,6 +19,9 @@ export async function v03Api(request:Request,env:Env,user:Actor):Promise<Respons
  const url=new URL(request.url),path=url.pathname.replace(/\/$/,''),method=request.method;
  if(!/^\/api\/(auth|profile|notifications|reservations|transactions|admin\/(reservations|transactions))(?=\/|$)/.test(path))return null;
  if(!env.DB)return err(503,'Database belum dikonfigurasi.');const db=env.DB;
+ // Keep the public website from creating old-format hashes if its secret has
+ // not yet been configured. Do not expose the secret in responses or logs.
+ if(path.startsWith('/api/auth/')&&url.hostname.endsWith('.workers.dev')&&(!env.AUTO_PASSWORD_PEPPER||env.AUTO_PASSWORD_PEPPER.length<32))return err(503,'Konfigurasi keamanan akun online belum lengkap. Hubungi pengelola.');
  if(!['GET','HEAD'].includes(method)&&(request.headers.get('origin')!==url.origin||request.headers.get('sec-fetch-site')==='cross-site'))return err(403,'Asal permintaan tidak diizinkan.');
  if(path==='/api/auth/register'&&method==='POST'){
   const data=await inputData(request);if(!data)return err(400,'Data tidak valid.');
@@ -29,7 +32,7 @@ export async function v03Api(request:Request,env:Env,user:Actor):Promise<Respons
    const admins=await db.prepare("SELECT count(*) AS n FROM users WHERE role='admin'").first<{n:number}>();
    if(!env.AUTO_ADMIN_BOOTSTRAP_TOKEN||!env.AUTO_ADMIN_EMAIL||admins?.n||!secureEqual(String(maybeAdmin),env.AUTO_ADMIN_BOOTSTRAP_TOKEN)||email!==env.AUTO_ADMIN_EMAIL.toLowerCase())return err(403,'Kode aktivasi pengelola tidak valid atau sudah digunakan.');
   }
-  const role=maybeAdmin?'admin':'customer',salt=newSalt(),hash=await passwordHash(pass,salt),id=crypto.randomUUID(),created=now();
+  const role=maybeAdmin?'admin':'customer',salt=newSalt(),hash=await passwordHash(pass,salt,env.AUTO_PASSWORD_PEPPER),id=crypto.randomUUID(),created=now();
   try{await db.prepare('INSERT INTO users(id,email,full_name,password_hash,salt,role,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)').bind(id,email,name,hash,salt,role,created,created).run();}catch(e){if(e instanceof Error&&/UNIQUE/i.test(e.message))return err(409,'Email sudah digunakan.');throw e;}
   return respond({message:'Akun berhasil dibuat. Silakan masuk.',role},201);
  }
@@ -38,7 +41,7 @@ export async function v03Api(request:Request,env:Env,user:Actor):Promise<Respons
   const email=data.email.trim().toLowerCase(),person=await db.prepare('SELECT id,email,full_name,password_hash,salt,role,failed_attempts,locked_until FROM users WHERE email=?').bind(email).first<Record<string,any>>();
   if(!person)return err(401,'Email atau kata sandi salah.');
   if(person.locked_until&&person.locked_until>now())return err(429,'Terlalu banyak percobaan. Coba lagi dalam 15 menit.');
-  const hash=await passwordHash(data.password,person.salt);
+  const hash=await passwordHash(data.password,person.salt,env.AUTO_PASSWORD_PEPPER,person.password_hash);
   if(!secureEqual(hash,person.password_hash)){
    const failures=Number(person.failed_attempts)+1,lock=failures>=5?new Date(Date.now()+15*60000).toISOString():'';
    await db.prepare('UPDATE users SET failed_attempts=?,locked_until=? WHERE id=?').bind(failures>=5?0:failures,lock,person.id).run();

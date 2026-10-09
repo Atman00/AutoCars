@@ -19,7 +19,9 @@
     "test:v03": "node scripts/test-v03.cjs",
     "test:v04": "node scripts/test-v04.cjs",
     "backup:local": "node scripts/local-snapshot.mjs backup",
-    "restore:local": "node scripts/local-snapshot.mjs restore"
+    "restore:local": "node scripts/local-snapshot.mjs restore",
+    "build:cloudflare": "node scripts/build-cloudflare.mjs",
+    "deploy:cloudflare": "wrangler deploy --config dist/server/wrangler.json"
   },
   "dependencies": {
     "@base-ui/react": "^1.7.0",

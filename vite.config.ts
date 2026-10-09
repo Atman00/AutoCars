@@ -10,19 +10,25 @@ const SITE_CREATOR_PLACEHOLDER_DATABASE_ID =
 
 const { d1, r2 } = hostingConfig;
 
+// Production bindings are chosen only for the dedicated Cloudflare build.
+// Normal `pnpm build` and `pnpm start` keep the existing localhost defaults.
+const cloudflareProduction = process.env.AUTOCARS_DEPLOY_TARGET === "production";
+const productionD1Id = "d1ab4dfb-2c33-4b38-a9af-17276c14407c";
+
 // macOS Seatbelt blocks FSEvents, so Codex previews need polling for HMR.
 const isCodexSeatbeltSandbox = process.env.CODEX_SANDBOX === "seatbelt";
 const managedLinux = readExecutionProfile() === "managed-linux";
 
 const localBindingConfig = {
+  ...(cloudflareProduction ? { name: "autocars-web", workers_dev: true } : {}),
   main: "./build/sites-worker.ts",
   compatibility_flags: ["nodejs_compat"],
   d1_databases: d1
     ? [
         {
           binding: d1,
-          database_name: "site-creator-d1",
-          database_id: SITE_CREATOR_PLACEHOLDER_DATABASE_ID,
+          database_name: cloudflareProduction ? "autocars-db" : "site-creator-d1",
+          database_id: cloudflareProduction ? productionD1Id : SITE_CREATOR_PLACEHOLDER_DATABASE_ID,
         },
       ]
     : [],
@@ -30,7 +36,7 @@ const localBindingConfig = {
     ? [
         {
           binding: r2,
-          bucket_name: "site-creator-r2",
+          bucket_name: cloudflareProduction ? "autocars-images" : "site-creator-r2",
         },
       ]
     : [],

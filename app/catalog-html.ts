@@ -4,7 +4,42 @@ export const catalogHtml = `
 <section class="hero container" aria-labelledby="hero-title"><div class="hero-copy"><p class="eyebrow"><span class="line"></span> PILIHAN UNTUK PERJALANANMU</p><h1 id="hero-title">Mobil pilihan.<br><span>Perjalanan baru.</span></h1><p class="hero-sub">Dari rutinitas kota hingga rencana akhir pekan.<br>Temukan mobil yang pas untukmu.</p><a href="#katalog" class="primary-button">Jelajahi katalog</a><span class="hero-note">Pilihanmu, perjalananmu.</span></div><div class="hero-photo"><img src="/assets/fortuner.jpg" alt="Ilustrasi Toyota Fortuner berwarna silver" width="1400" height="840"><div class="photo-caption"><span>SUV PILIHAN</span><strong>Toyota Fortuner</strong><span class="image-note">Foto ilustrasi model</span></div></div></section>
 <div class="container feature-strip"><span><b>01</b> Pilih sesuai kebutuhan</span><span><b>02</b> Lihat harga & spesifikasi</span><span><b>03</b> Ajukan minat pembelian</span></div>
 <section class="container catalog" id="katalog" aria-labelledby="catalog-title"><div class="section-heading"><div><p class="eyebrow dark">KATALOG MOBIL</p><h2 id="catalog-title">Temukan yang cocok.</h2></div><a class="admin-link" href="/admin" id="admin-link" hidden>Kelola showroom</a></div>
-<div id="catalog-notice" class="notice" hidden></div><div class="catalog-layout"><aside class="filters" aria-label="Filter katalog"><div class="filter-heading"><h3>Filter mobil</h3><button id="reset" class="text-button" type="button">Reset</button></div><label for="search">Cari mobil</label><div class="search-wrap"><span aria-hidden="true">⌕</span><input type="search" id="search" placeholder="Nama atau merek..."></div><label for="brand">Merek</label><select id="brand"><option value="">Semua merek</option><option>Toyota</option><option>Honda</option><option>Suzuki</option></select><label for="budget">Harga maksimal</label><select id="budget"><option value="">Semua harga</option><option value="350000000">Rp350 juta</option><option value="450000000">Rp450 juta</option><option value="550000000">Rp550 juta</option></select><label for="transmission">Transmisi</label><select id="transmission"><option value="">Semua transmisi</option><option>Otomatis</option><option>Manual</option></select><label for="fuel">Bahan bakar</label><select id="fuel"><option value="">Semua bahan bakar</option><option>Bensin</option><option>Diesel</option><option>Hybrid</option><option>Listrik</option></select><label for="min-price">Harga minimal (Rp)</label><input type="number" id="min-price" min="0" max="100000000000" step="1000000" placeholder="Tanpa batas"><div class="range-fields"><div><label for="min-year">Tahun dari</label><input type="number" id="min-year" min="1950" max="2100" placeholder="2015"></div><div><label for="max-year">Sampai</label><input type="number" id="max-year" min="1950" max="2100" placeholder="2026"></div></div><label for="max-km">Kilometer maksimal</label><input type="number" id="max-km" min="0" max="3000000" step="1000" placeholder="Tanpa batas"><div class="filter-tip"><span class="tip-icon">i</span><p>Gunakan filter untuk mempersempit pilihan mobilmu.</p></div></aside>
+<div id="catalog-notice" class="notice" hidden></div><div class="catalog-layout"><aside class="filters" aria-label="Filter katalog">
+  <div class="filter-heading"><h3>Filter mobil</h3><button id="reset" class="text-button" type="button">Reset</button></div>
+  <div class="filter-field filter-field--wide">
+    <label for="search">Cari mobil</label>
+    <div class="search-wrap"><span aria-hidden="true">⌕</span><input type="search" id="search" placeholder="Nama atau merek..."></div>
+  </div>
+  <div class="filter-field">
+    <label for="brand">Merek</label>
+    <select id="brand"><option value="">Semua merek</option><option>Toyota</option><option>Honda</option><option>Suzuki</option></select>
+  </div>
+  <div class="filter-field">
+    <label for="budget">Harga maksimal</label>
+    <select id="budget"><option value="">Semua harga</option><option value="350000000">Rp350 juta</option><option value="450000000">Rp450 juta</option><option value="550000000">Rp550 juta</option></select>
+  </div>
+  <div class="filter-field">
+    <label for="transmission">Transmisi</label>
+    <select id="transmission"><option value="">Semua transmisi</option><option>Otomatis</option><option>Manual</option></select>
+  </div>
+  <div class="filter-field">
+    <label for="fuel">Bahan bakar</label>
+    <select id="fuel"><option value="">Semua bahan bakar</option><option>Bensin</option><option>Diesel</option><option>Hybrid</option><option>Listrik</option></select>
+  </div>
+  <div class="filter-field">
+    <label for="min-price">Harga minimal (Rp)</label>
+    <input type="number" id="min-price" min="0" max="100000000000" step="1000000" placeholder="Tanpa batas">
+  </div>
+  <div class="range-fields filter-field--wide">
+    <div class="filter-field"><label for="min-year">Tahun dari</label><input type="number" id="min-year" min="1950" max="2100" placeholder="2015"></div>
+    <div class="filter-field"><label for="max-year">Sampai</label><input type="number" id="max-year" min="1950" max="2100" placeholder="2026"></div>
+  </div>
+  <div class="filter-field">
+    <label for="max-km">Kilometer maksimal</label>
+    <input type="number" id="max-km" min="0" max="3000000" step="1000" placeholder="Tanpa batas">
+  </div>
+  <div class="filter-tip"><span class="tip-icon">i</span><p>Gunakan filter untuk mempersempit pilihan mobilmu.</p></div>
+</aside>
 <div class="catalog-results"><div class="results-toolbar"><p id="result-count" aria-live="polite"></p><div class="sort-wrap"><label for="sort">Urutkan</label><select id="sort"><option value="recommended">Pilihan kami</option><option value="price-asc">Harga terendah</option><option value="price-desc">Harga tertinggi</option><option value="year-desc">Tahun terbaru</option><option value="km-asc">Kilometer terendah</option></select></div></div><div class="catalog-tools"><button id="favorites-toggle" class="utility-button" aria-pressed="false">♡ Favorit <span id="favorite-count">0</span></button><button id="compare-open" class="utility-button">Bandingkan <span id="compare-count">0</span> / 3</button><button id="favorites-clear" class="text-button" hidden>Hapus semua favorit</button><span class="muted">Simpan pilihan, temukan yang paling pas.</span></div><div class="category-tabs" aria-label="Tipe mobil"><button class="active" data-category="" aria-pressed="true">Semua mobil</button><button data-category="SUV" aria-pressed="false">SUV</button><button data-category="Sedan" aria-pressed="false">Sedan</button></div><div id="car-grid" class="car-grid" aria-busy="true"><p class="muted">Memuat katalog mobil…</p></div><div class="empty-state" id="empty-state" hidden><span aria-hidden="true">⌕</span><h3>Belum ada mobil yang cocok</h3><p>Coba kata kunci lain atau longgarkan filter harga.</p><button class="primary-button" id="empty-reset">Reset filter</button></div><nav id="catalog-pagination" class="pagination" aria-label="Halaman katalog"></nav></div></div>
 </section>
 <section class="container how-section" id="cara-pesan"><div><p class="eyebrow dark">MUDAH DARI AWAL</p><h2>Pilihan tepat.<br>Langkah yang mudah.</h2><p class="muted">Ajukan minat pembelian dan konfirmasikan kondisi serta ketersediaan mobil bersama pengelola.</p></div><ol class="how-steps"><li><span>01</span><div><h3>Temukan pilihanmu</h3><p>Cari mobil berdasarkan merek, tipe, dan anggaran.</p></div></li><li><span>02</span><div><h3>Lihat lebih dekat</h3><p>Buka detail untuk melihat spesifikasi, foto, dan harga unit.</p></div></li><li><span>03</span><div><h3>Ajukan minat pembelian</h3><p>Kirim permintaan. Pengelola dapat menghubungi Anda untuk membahas unit dan jadwal kunjungan.</p></div></li></ol></section>

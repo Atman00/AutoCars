@@ -75,3 +75,5 @@
   .filters { grid-template-columns: minmax(0, 1fr); padding: 18px; }
   .sort-wrap { max-width: 100%; }
 }
+
+.promo-badge{background:var(--lime);color:#1b3223;border-color:#9dd674}.card-price-old{font-size:13px;color:var(--muted);text-decoration:line-through;margin:0 0 2px}.reviews-section{margin:20px 0;padding-top:16px;border-top:1px solid var(--line)}.reviews-section h3{font-size:16px;margin:0 0 10px}.review-item{padding:10px 12px;border:1px solid var(--line);border-radius:8px;margin-bottom:8px;background:var(--paper)}.review-head{display:flex;justify-content:space-between;font-size:13px;margin-bottom:4px}.review-head span{color:#b4690e}

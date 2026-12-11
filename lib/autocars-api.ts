@@ -1,11 +1,12 @@
 import {getStore} from '../db/store';
 import {v04Api} from './v04-api';
-import {currentIdentity,v03Api,notify,expireReservations} from './v03-api';
-type Env={DB?:D1Database;BUCKET?:R2Bucket;AUTO_ADMIN_EMAIL?:string;AUTO_ADMIN_BOOTSTRAP_TOKEN?:string;AUTO_AUTH_MODE?:string};
+import {currentIdentity,v03Api,notify,expireReservations,verifyTurnstile} from './v03-api';
+type Env={DB?:D1Database;BUCKET?:R2Bucket;AUTO_ADMIN_EMAIL?:string;AUTO_ADMIN_BOOTSTRAP_TOKEN?:string;AUTO_AUTH_MODE?:string;AUTO_PASSWORD_PEPPER?:string;TURNSTILE_SITE_KEY?:string;TURNSTILE_SECRET_KEY?:string;AUTO_NOTIFY_WEBHOOK_URL?:string;AUTO_NOTIFY_WEBHOOK_SECRET?:string};
 type Row=Record<string,any>;
 export function identity(request:Request,env:Env){
   const id=request.headers.get('oai-authenticated-user-id'),email=request.headers.get('oai-authenticated-user-email');
-  return {id:id&&email?id:null,email:id&&email?email:null,name:null,isAdmin:!!(id&&email&&env.AUTO_ADMIN_EMAIL&&email.trim().toLowerCase()===env.AUTO_ADMIN_EMAIL.trim().toLowerCase())};
+  const isAdmin=!!(id&&email&&env.AUTO_ADMIN_EMAIL&&email.trim().toLowerCase()===env.AUTO_ADMIN_EMAIL.trim().toLowerCase());
+  return {id:id&&email?id:null,email:id&&email?email:null,name:null as string|null,role:isAdmin?'admin':id&&email?'customer':'guest',isAdmin,isStaff:isAdmin};
 }
 function json(data:unknown,status=200){return Response.json(data,{status,headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Vary':'Cookie'}});}
 class HttpError extends Error{constructor(public status:number,message:string){super(message);}}
@@ -35,6 +36,25 @@ const carKeys=['brand','name','variant','year','km','transmission','fuel','engin
 const states=['new','contacted','visit','completed','cancelled'];
 const transitions:Record<string,string[]>={new:['contacted','visit','cancelled'],contacted:['visit','completed','cancelled'],visit:['contacted','completed','cancelled'],completed:[],cancelled:[]};
 function serializeCar(car:Row,admin=false){const {created_at,updated_at,status,images,...result}=car;return {...result,images:JSON.parse(images||'[]'),...(admin?{created_at,updated_at,status}:{})};}
+async function enrichPublicCars(db:D1Database,carsList:Row[]){
+ if(!carsList.length)return carsList;
+ try{
+  const nowIso=new Date().toISOString();
+  const [promos,ratings]=await Promise.all([
+   db.prepare("SELECT title,car_id,discount_amount FROM promotions WHERE active=1 AND starts_at<=? AND ends_at>=? ORDER BY discount_amount DESC").bind(nowIso,nowIso).all<{title:string;car_id:string|null;discount_amount:number}>(),
+   db.prepare("SELECT car_id,COUNT(*) AS count,ROUND(AVG(stars),1) AS average FROM car_reviews WHERE status='approved' GROUP BY car_id").all<{car_id:string;count:number;average:number}>(),
+  ]);
+  const ratingMap=new Map(ratings.results.map(r=>[r.car_id,{average:Number(r.average),count:Number(r.count)}]));
+  return carsList.map(car=>{
+   const match=promos.results.find(pr=>pr.car_id===car.id)||promos.results.find(pr=>!pr.car_id);
+   const discount=match&&Number(match.discount_amount)>0?Math.min(Number(match.discount_amount),Math.max(0,Number(car.price)-1000000)):0;
+   const promo=match&&discount>0?{title:match.title,discount_amount:discount,final_price:Number(car.price)-discount}:null;
+   const rating=ratingMap.get(String(car.id))||null;
+   return {...car,promo,rating};
+  });
+ }catch{return carsList;}
+}
+
 function versionAfter(previous=''){return new Date(Math.max(Date.now(),(Date.parse(previous)||0)+1)).toISOString();}
 function visitTime(value:unknown){
   const v=clean(value,35,1);if(!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:00\+07:00$/.test(v))fail(400,'Jadwal harus menggunakan waktu WIB.');
@@ -58,6 +78,16 @@ function carQuery(url:URL,admin:boolean){
 function enquiryQuery(url:URL,userId:string|null){const clauses=['1=1'],values:unknown[]=[];if(userId){clauses.push('user_id=?');values.push(userId);}if(url.searchParams.get('status')){clauses.push('status=?');values.push(choice(url.searchParams.get('status'),states));}if(url.searchParams.get('q')){clauses.push("instr(lower(car_name||' '||customer_name||' '||phone||' '||id),lower(?))>0");values.push(clean(url.searchParams.get('q'),100));}return {where:clauses.join(' AND '),values};}
 const customerColumns='id,car_name,car_year,price,customer_name,phone,note,status,intent,preferred_at,visit_at,public_message,created_at,updated_at';
 const settingsDefault={name:'AutoCars',phone:'',email:'',address:'',hours:'',mapUrl:''};
+async function checkTestDriveSlot(db:D1Database,slotIso:string,excludeId=''){
+ try{
+  const shortSlot=slotIso.slice(0,16);
+  const slot=await db.prepare('SELECT capacity,is_blocked FROM testdrive_slots WHERE slot_at=? OR slot_at=? LIMIT 1').bind(shortSlot,slotIso).first<{capacity:number;is_blocked:number}>();
+  if(slot&&Number(slot.is_blocked)===1)fail(409,'Slot test drive pada waktu tersebut sedang diblokir atau showroom tutup.');
+  const count=await db.prepare("SELECT COUNT(*) AS n FROM enquiries WHERE status='visit' AND visit_at=? AND id<>?").bind(slotIso,excludeId).first<{n:number}>();
+  const cap=slot?Math.max(1,Number(slot.capacity||1)):1;
+  if(Number(count?.n||0)>=cap)fail(409,'Kapasitas slot test drive pada waktu tersebut sudah penuh.');
+ }catch(e){if(e instanceof HttpError)throw e;}
+}
 export async function handleApi(request:Request,env:Env):Promise<Response>{
  try{
   const url=new URL(request.url),path=url.pathname.replace(/\/$/,''),method=request.method,user=env.AUTO_AUTH_MODE==='trusted_proxy'?identity(request,env):await currentIdentity(request,env);
@@ -67,12 +97,14 @@ export async function handleApi(request:Request,env:Env):Promise<Response>{
    if(!user.id)fail(401,'Silakan masuk untuk melanjutkan.');
    if(request.headers.get('origin')!==url.origin||request.headers.get('sec-fetch-site')==='cross-site')fail(403,'Asal permintaan tidak diizinkan.');
   }
-  if(path.startsWith('/api/admin/')&&!user.isAdmin)fail(user.id?403:401,'Akses khusus pengelola AutoCars.');
-  if(path==='/api/me'&&method==='GET')return json({signedIn:!!user.id,isAdmin:user.isAdmin,name:user.name,email:user.email});
+  const isStaff=Boolean(user.isAdmin||user.isStaff);
+  const salesAllowed=isStaff&&((method==='GET'&&(path==='/api/admin/cars'||path==='/api/admin/summary'||path==='/api/admin/enquiries'||path==='/api/admin/export'))||(method==='PATCH'&&/^\/api\/admin\/enquiries\/[a-f0-9-]{36}$/.test(path)));
+  if(path.startsWith('/api/admin/')&&!user.isAdmin&&!salesAllowed)fail(user.id?403:401,'Akses khusus pengelola AutoCars.');
+  if(path==='/api/me'&&method==='GET')return json({signedIn:!!user.id,isAdmin:user.isAdmin,isStaff,role:user.role||(user.isAdmin?'admin':user.id?'customer':'guest'),name:user.name,email:user.email,turnstileSiteKey:env.TURNSTILE_SITE_KEY||''});
   const db=getStore(env);
   if(path.startsWith('/api/images/')&&method==='GET'){
    const key=path.slice('/api/images/'.length);if(!/^[a-f0-9-]{36}\.(jpg|png|webp)$/.test(key))fail(404,'Foto tidak ditemukan.');
-   if(!user.isAdmin){const car=await db.prepare("SELECT id FROM cars WHERE status IN ('published','sold') AND (image=? OR EXISTS (SELECT 1 FROM json_each(cars.images) WHERE value=?)) LIMIT 1").bind(path,path).first();if(!car)fail(404,'Foto tidak ditemukan.');}
+   if(!isStaff){const car=await db.prepare("SELECT id FROM cars WHERE status IN ('published','sold') AND (image=? OR EXISTS (SELECT 1 FROM json_each(cars.images) WHERE value=?)) LIMIT 1").bind(path,path).first();if(!car)fail(404,'Foto tidak ditemukan.');}
    if(!env.BUCKET)throw new Error('BUCKET_UNAVAILABLE');const image=await env.BUCKET.get(key);if(!image)fail(404,'Foto tidak ditemukan.');
    return new Response(image!.body,{headers:{'Content-Type':image!.httpMetadata?.contentType||'image/jpeg','Cache-Control':'private, max-age=300','X-Content-Type-Options':'nosniff'}});
   }
@@ -106,10 +138,18 @@ export async function handleApi(request:Request,env:Env):Promise<Response>{
    await expireReservations(db);const admin=path.includes('/admin/'),q=carQuery(url,admin),p=paging(url);
    const count=await db.prepare(`SELECT COUNT(*) AS total FROM cars WHERE ${q.where}`).bind(...q.values).first<{total:number}>();
    const {results}=await db.prepare(`SELECT * FROM cars WHERE ${q.where} ORDER BY ${q.sort} LIMIT ? OFFSET ?`).bind(...q.values,p.pageSize,p.offset).all<Row>();
-   return json({cars:results.map(car=>serializeCar(car,admin)),page:p.page,pageSize:p.pageSize,total:count!.total,totalPages:Math.ceil(count!.total/p.pageSize)});
+   const serialized=results.map(car=>serializeCar(car,admin));
+   return json({cars:admin?serialized:await enrichPublicCars(db,serialized),page:p.page,pageSize:p.pageSize,total:count!.total,totalPages:Math.ceil(count!.total/p.pageSize)});
   }
   const publicCarRoute=path.match(/^\/api\/cars\/([a-f0-9-]{36})$/);
-  if(publicCarRoute&&method==='GET'){const car=await db.prepare("SELECT * FROM cars WHERE id=? AND status='published'").bind(publicCarRoute[1]).first<Row>();if(!car)fail(404,'Mobil sudah tidak tersedia.');return json({car:serializeCar(car!)});}
+  if(publicCarRoute&&method==='GET'){
+   const car=await db.prepare("SELECT * FROM cars WHERE id=? AND status='published'").bind(publicCarRoute[1]).first<Row>();
+   if(!car)fail(404,'Mobil sudah tidak tersedia.');
+   const [enriched]=await enrichPublicCars(db,[serializeCar(car!)]);
+   let reviews:Row[]=[];
+   try{reviews=(await db.prepare("SELECT r.id,r.stars,r.comment,r.created_at,u.full_name AS author_name FROM car_reviews r JOIN users u ON u.id=r.customer_id WHERE r.car_id=? AND r.status='approved' ORDER BY r.created_at DESC LIMIT 10").bind(publicCarRoute[1]).all<Row>()).results;}catch{}
+   return json({car:{...enriched,reviews}});
+  }
   const carRoute=path.match(/^\/api\/admin\/cars\/([a-f0-9-]{36})$/);
   if(carRoute&&method==='DELETE'){
    const input=await body(request);const result=await db.prepare("DELETE FROM cars WHERE id=? AND status='draft' AND updated_at=? AND NOT EXISTS(SELECT 1 FROM enquiries WHERE car_id=cars.id)").bind(carRoute[1],clean(input.version,40,1)).run();
@@ -119,9 +159,39 @@ export async function handleApi(request:Request,env:Env):Promise<Response>{
    const input=await body(request),car=validateCar(input);if(car.status==='published'&&input.verified!==true)fail(400,'Konfirmasikan bahwa data, foto, dan harga unit sudah benar.');
    for(const photo of JSON.parse(car.images)){if(!env.BUCKET||!(await env.BUCKET.head(photo.split('/').pop()!)))fail(400,'Foto unit tidak ditemukan. Silakan unggah ulang.');}
    const now=versionAfter(carRoute?clean(input.version,40,1):''),id=carRoute?carRoute[1]:crypto.randomUUID();
-   if(carRoute){const existing=await db.prepare('SELECT status FROM cars WHERE id=?').bind(id).first<{status:string}>();if(car.status==='reserved'&&existing?.status!=='reserved')fail(409,'Reservasi hanya dapat dibuat melalui menu Reservasi & transaksi.');const active=await db.prepare("SELECT id FROM reservations WHERE car_id=? AND status='active'").bind(id).first();if(active&&car.status!=='reserved')fail(409,'Unit masih memiliki reservasi aktif. Gunakan menu Reservasi & transaksi.');const changed=await db.prepare(`UPDATE cars SET ${carKeys.map(k=>`${k}=?`).join(',')},updated_at=? WHERE id=? AND updated_at=?`).bind(...carKeys.map(k=>(car as Row)[k]),now,id,input.version).run();if(!changed.meta.changes)fail(409,'Data telah berubah. Muat ulang daftar sebelum menyimpan.');}
+   let existing:{status:string;image:string;images:string}|null=null;
+   if(carRoute){existing=await db.prepare('SELECT status,image,images FROM cars WHERE id=?').bind(id).first<{status:string;image:string;images:string}>();if(car.status==='reserved'&&existing?.status!=='reserved')fail(409,'Reservasi hanya dapat dibuat melalui menu Reservasi & transaksi.');const active=await db.prepare("SELECT id FROM reservations WHERE car_id=? AND status='active'").bind(id).first();if(active&&car.status!=='reserved')fail(409,'Unit masih memiliki reservasi aktif. Gunakan menu Reservasi & transaksi.');const changed=await db.prepare(`UPDATE cars SET ${carKeys.map(k=>`${k}=?`).join(',')},updated_at=? WHERE id=? AND updated_at=?`).bind(...carKeys.map(k=>(car as Row)[k]),now,id,input.version).run();if(!changed.meta.changes)fail(409,'Data telah berubah. Muat ulang daftar sebelum menyimpan.');}
    else {if(car.status==='reserved')fail(400,'Gunakan fitur reservasi untuk mengunci stok mobil.');await db.prepare(`INSERT INTO cars(id,${carKeys.join(',')},created_at,updated_at) VALUES(${Array(carKeys.length+3).fill('?').join(',')})`).bind(id,...carKeys.map(k=>(car as Row)[k]),now,now).run();}
-   return json({id,message:'Data mobil disimpan.'},carRoute?200:201);
+   if(carRoute&&env.BUCKET){
+     try{
+      const nextImages=new Set<string>([car.image,...JSON.parse(car.images)]);
+      const oldImages=new Set<string>([existing?.image||'',...(JSON.parse(existing?.images||'[]') as string[])].filter(Boolean));
+      for(const oldPath of oldImages){
+       if(!nextImages.has(oldPath)&&oldPath.startsWith('/api/images/')){
+        const stillUsed=await db.prepare('SELECT id FROM cars WHERE id<>? AND (image=? OR EXISTS (SELECT 1 FROM json_each(cars.images) WHERE value=?)) LIMIT 1').bind(id,oldPath,oldPath).first();
+        if(!stillUsed&&typeof env.BUCKET.delete==='function')await env.BUCKET.delete(oldPath.slice('/api/images/'.length));
+       }
+      }
+     }catch{}
+    }
+    return json({id,message:'Data mobil disimpan.'},carRoute?200:201);
+  }
+  if(path==='/api/admin/cleanup-images'&&method==='POST'){
+   if(!env.BUCKET||typeof env.BUCKET.list!=='function'||typeof env.BUCKET.delete!=='function')throw new Error('BUCKET_UNAVAILABLE');
+   const listed=await env.BUCKET.list({limit:500});
+   const {results:allCars}=await db.prepare('SELECT image,images FROM cars').all<{image:string;images:string}>();
+   const usedKeys=new Set<string>();
+   for(const c of allCars){
+    if(c.image?.startsWith('/api/images/'))usedKeys.add(c.image.slice('/api/images/'.length));
+    try{for(const img of JSON.parse(c.images||'[]'))if(typeof img==='string'&&img.startsWith('/api/images/'))usedKeys.add(img.slice('/api/images/'.length));}catch{}
+   }
+   const deleted:string[]=[];
+   for(const obj of listed.objects){
+    if(/^[a-f0-9-]{36}\.(jpg|png|webp)$/.test(obj.key)&&!usedKeys.has(obj.key)){
+     await env.BUCKET.delete(obj.key);deleted.push(obj.key);
+    }
+   }
+   return json({deletedCount:deleted.length,message:deleted.length?`${deleted.length} foto yatim dibersihkan dari R2.`:'Tidak ada foto yatim di R2.'});
   }
   if(path==='/api/admin/summary'&&method==='GET'){
    const stock=await db.prepare("SELECT COUNT(*) total,COALESCE(SUM(status='published'),0) published,COALESCE(SUM(status='draft'),0) draft,COALESCE(SUM(status='sold'),0) sold,COALESCE(SUM(status='reserved'),0) reserved,COALESCE(SUM(CASE WHEN status='published' THEN price ELSE 0 END),0) stockValue FROM cars").first();
@@ -141,11 +211,25 @@ export async function handleApi(request:Request,env:Env):Promise<Response>{
    const cell=(value:unknown)=>{let str=String(value??'');if(/^[\s]*[=+@-]/.test(str)||/^[\t\r\n]/.test(str))str="'"+str;return '"'+str.replace(/"/g,'""')+'"';};
    return new Response('\uFEFF'+[columns.map(cell).join(','),...results.map(row=>columns.map(k=>cell(row[k])).join(','))].join('\r\n'),{headers:{'Content-Type':'text/csv; charset=utf-8','Content-Disposition':`attachment; filename="AutoCars-${kind}.csv"`,'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
   }
+  if(path==='/api/testdrive-availability'&&method==='GET'){
+   const raw=clean(url.searchParams.get('slot')||'',35,10);
+   const normalized=/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(raw)?raw+':00+07:00':raw;
+   try{
+    visitTime(normalized);
+    await checkTestDriveSlot(db,normalized);
+    return json({available:true});
+   }catch(e){
+    if(e instanceof HttpError)return json({available:false,reason:e.message});
+    return json({available:true});
+   }
+  }
   if(path==='/api/enquiries'&&method==='POST'){
    const input=await body(request),name=clean(input.name,70,2),phone=phoneNumber(input.phone),note=clean(input.note??'',1000),carId=uuid(input.carId),key=uuid(input.requestKey),intent=choice(input.intent??'purchase',['purchase','test_drive']);
    if(input.consent!==true)fail(400,'Persetujuan untuk dihubungi diperlukan.');
+   if(!(await verifyTurnstile(input.turnstileToken,env,request)))fail(400,'Verifikasi keamanan gagal. Muat ulang halaman.');
    const previous=await db.prepare('SELECT id FROM enquiries WHERE user_id=? AND request_key=?').bind(user.id,key).first();if(previous)return json({id:previous.id,message:'Permintaan sudah diterima.'});
    const preferred=intent==='test_drive'?visitTime(input.preferredAt):'',now=new Date().toISOString(),id=crypto.randomUUID(),since=new Date(Date.now()-3600000).toISOString();
+   if(preferred)await checkTestDriveSlot(db,preferred);
    const result=await db.prepare("INSERT INTO enquiries(id,user_id,car_id,car_name,car_year,price,customer_name,phone,note,status,admin_note,request_key,created_at,updated_at,intent,preferred_at) SELECT ?,?,id,brand||' '||name||' '||variant,year,price,?,?,?,'new','',?,?,?,?,? FROM cars WHERE id=? AND status='published' AND (SELECT COUNT(*) FROM enquiries WHERE user_id=? AND created_at>?)<5 ON CONFLICT(user_id,request_key) DO NOTHING").bind(id,user.id,name,phone,note,key,now,now,intent,preferred,carId,user.id,since).run();
    if(!result.meta.changes){const existing=await db.prepare('SELECT id FROM enquiries WHERE user_id=? AND request_key=?').bind(user.id,key).first();if(existing)return json({id:existing.id,message:'Permintaan sudah diterima.'});const available=await db.prepare("SELECT id FROM cars WHERE id=? AND status='published'").bind(carId).first();if(!available)fail(409,'Mobil ini sudah tidak tersedia. Silakan pilih unit lain.');fail(429,'Batas lima permintaan per jam tercapai. Coba lagi nanti.');}
    return json({id,message:'Permintaan berhasil diterima. Jadwal menunggu konfirmasi pengelola.'},201);
@@ -168,11 +252,12 @@ export async function handleApi(request:Request,env:Env):Promise<Response>{
     const proposed=input.visitAt??previous!.visit_at;
     visit=previous!.status==='visit'&&proposed===previous!.visit_at?previous!.visit_at:visitTime(proposed);
     const available=await db.prepare("SELECT id FROM cars WHERE id=? AND status='published'").bind(previous!.car_id).first();if(!available)fail(409,'Unit sudah tidak ditampilkan. Kunjungan tidak dapat dijadwalkan.');
+    await checkTestDriveSlot(db,visit,updateRoute[1]);
    }
    try{
     const changed=await db.prepare('UPDATE enquiries SET status=?,admin_note=?,public_message=?,visit_at=?,updated_at=? WHERE id=? AND updated_at=?').bind(status,note,publicMessage,visit,versionAfter(version),updateRoute[1],version).run();if(!changed.meta.changes)fail(409,'Permintaan telah diperbarui. Muat ulang sebelum menyimpan.');
     const account=await db.prepare('SELECT user_id FROM enquiries WHERE id=?').bind(updateRoute[1]).first<{user_id:string}>();
-    if(account)await notify(db,account.user_id,'Perubahan status permintaan',`Status permintaan: ${status}. ${publicMessage}`);
+    if(account)await notify(db,account.user_id,'Perubahan status permintaan',`Status permintaan: ${status}. ${publicMessage}`,env);
    }catch(error){if(error instanceof Error&&/UNIQUE constraint failed.*visit_at/i.test(error.message))fail(409,'Slot tersebut sudah dikonfirmasi untuk pelanggan lain. Pilih waktu lain.');throw error;}
    return json({message:'Status permintaan diperbarui.'});
   }

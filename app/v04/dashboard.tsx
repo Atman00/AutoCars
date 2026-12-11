@@ -46,7 +46,7 @@ function showCell(key:string,val:unknown):string {
 }
 async function api(path:string,method='GET',body?:Row):Promise<Row> {
   const response=await fetch('/api/v04/'+path,{method,cache:'no-store',headers:body?{'Content-Type':'application/json'}:undefined,body:body?JSON.stringify(body):undefined,credentials:'same-origin'});
-  const data=await response.json().catch(()=>({error:'Respons server tidak dapat dibaca.'}));
+  const data:any=await response.json().catch(()=>({error:'Respons server tidak dapat dibaca.'}));
   if(!response.ok)throw Error(String(data.error||`Permintaan gagal (HTTP ${response.status}).`));
   return data as Row;
 }
@@ -93,7 +93,7 @@ export default function Dashboard() {
  async function createRecord(e:FormEvent<HTMLFormElement>) {e.preventDefault();setBusy(true);setError('');setMessage('');try{const body:Row={};for(const [key,val] of Object.entries(form)){if(val!=='')body[key]=numeric.has(key)?Number(val):val;}await api(tab,'POST',body);setForm({});setMessage('Data berhasil disimpan.');await fetchData();}catch(e){setError((e as Error).message);}finally{setBusy(false);}}
  async function updateRecord(row:Row,field:string,value:unknown) {if(!window.confirm('Simpan perubahan ini?'))return;setBusy(true);setError('');setMessage('');try{if(field==='review')await api('payments/review','POST',{id:row.id,status:value,note:''});else await api(tab,'PATCH',{id:row.id,[field]:value});setMessage('Perubahan berhasil disimpan.');await fetchData();}catch(e){setError((e as Error).message);}finally{setBusy(false);}}
  async function updateRole(e:FormEvent) {e.preventDefault();if(!window.confirm('Yakin ingin memperbarui hak akses pengguna ini?'))return;setBusy(true);setError('');try{await api('staff/role','POST',{userId,role});setMessage('Hak akses diperbarui.');setUserId('');await fetchData();}catch(err){setError((err as Error).message);}finally{setBusy(false);}}
- async function upload(e:FormEvent) {e.preventDefault();if(!uploadFile){setError('Pilih file terlebih dahulu.');return;}setBusy(true);setError('');try{const response=await fetch('/api/v04/payments/upload?transactionId='+encodeURIComponent(transactionId),{method:'POST',headers:{'Content-Type':uploadFile.type},body:uploadFile,credentials:'same-origin'});const result=await response.json();if(!response.ok)throw Error(String(result.error||'Upload gagal'));setMessage('Bukti pembayaran berhasil diunggah.');setUploadFile(null);await fetchData();}catch(err){setError((err as Error).message);}finally{setBusy(false);}}
+ async function upload(e:FormEvent) {e.preventDefault();if(!uploadFile){setError('Pilih file terlebih dahulu.');return;}setBusy(true);setError('');try{const response=await fetch('/api/v04/payments/upload?transactionId='+encodeURIComponent(transactionId),{method:'POST',headers:{'Content-Type':uploadFile.type},body:uploadFile,credentials:'same-origin'});const result:any=await response.json();if(!response.ok)throw Error(String(result.error||'Upload gagal'));setMessage('Bukti pembayaran berhasil diunggah.');setUploadFile(null);await fetchData();}catch(err){setError((err as Error).message);}finally{setBusy(false);}}
  const title=tab==='analytics'?'Ringkasan Bisnis':modules[tab]?.label||({customers:'Data Pelanggan',staff:'Manajemen Staf',logs:'Riwayat Aktivitas',payments:'Bukti Pembayaran',backup:'Backup Database'} as Record<string,string>)[tab]||'Dashboard';
  const s=summary(analytics);
  if(loadingMe)return <main className="v44-start"><RefreshCw className="v44-spin" size={28}/><p>Memeriksa akses AutoCars...</p></main>;

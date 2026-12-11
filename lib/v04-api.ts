@@ -73,7 +73,7 @@ export async function v04Api(req:Request,env:Env,user:Actor):Promise<Response|nu
   return new Response('\uFEFF'+lines.join('\r\n'),{headers:{'Content-Type':'text/csv; charset=utf-8','Content-Disposition':`attachment; filename="AutoCars-${table}.csv"`,'Cache-Control':'no-store'}});
  }
  if(path==='/api/v04/backup'&&method==='GET'){
-  if(!owner)return error(403,'Khusus owner/admin.');const tables=['cars','enquiries','showroom','users','sessions','notifications','reservations','transactions',...Object.keys(modules),'payment_proofs','activity_logs'];const result:Record<string,unknown>={format:'AutoCars-local-v04',createdAt:iso(),tables:{}};
+  if(!owner)return error(403,'Khusus owner/admin.');const tables=['cars','enquiries','showroom','users','sessions','notifications','reservations','transactions',...Object.keys(modules),'payment_proofs','activity_logs','favorites'];const result:Record<string,unknown>={format:'AutoCars-local-v04',createdAt:iso(),tables:{}};
   for(const table of tables)(result.tables as Record<string,unknown>)[table]=(await db.prepare(`SELECT * FROM ${table}`).all()).results;
   await log(db,user.id,'download_backup','database','local');return new Response(JSON.stringify(result),{headers:{'Content-Type':'application/json','Content-Disposition':'attachment; filename="autocars-backup-v04.json"','Cache-Control':'no-store'}});
  }

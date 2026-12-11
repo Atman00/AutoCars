@@ -1,6 +1,6 @@
 // Self-hosted authentication: password hashing with WebCrypto PBKDF2 and server-side opaque sessions.
 export type DB = D1Database;
-export type CurrentUser = {id:string|null;email:string|null;name:string|null;isAdmin:boolean};
+export type CurrentUser = {id:string|null;email:string|null;name:string|null;role?:string;isAdmin:boolean;isStaff?:boolean};
 const enc=new TextEncoder();
 const hex=(bytes:Uint8Array)=>Array.from(bytes).map(n=>n.toString(16).padStart(2,'0')).join('');
 function byteArray(text:string){if(!/^[a-f0-9]+$/i.test(text)||text.length%2)throw new Error('Invalid hash');return new Uint8Array(text.match(/../g)!.map(h=>parseInt(h,16)));}
@@ -36,9 +36,9 @@ export function setSessionCookie(token:string,request:Request,expire=false){cons
 export function newSessionToken(){return hex(crypto.getRandomValues(new Uint8Array(32)));}
 export async function localIdentity(request:Request,db:DB):Promise<CurrentUser>{
  const token=cookie(request,cookieName);
- if(!/^[a-f0-9]{64}$/.test(token))return{id:null,email:null,name:null,isAdmin:false};
+ if(!/^[a-f0-9]{64}$/.test(token))return{id:null,email:null,name:null,role:'guest',isAdmin:false,isStaff:false};
  const row=await db.prepare('SELECT users.id,users.email,users.full_name,users.role FROM sessions JOIN users ON users.id=sessions.user_id WHERE sessions.token_hash=? AND sessions.expires_at>?').bind(await sha256(token),new Date().toISOString()).first<{id:string;email:string;full_name:string;role:string}>();
- return row?{id:row.id,email:row.email,name:row.full_name,isAdmin:row.role==='admin'}:{id:null,email:null,name:null,isAdmin:false};
+ return row?{id:row.id,email:row.email,name:row.full_name,role:row.role,isAdmin:row.role==='admin'||row.role==='owner',isStaff:['admin','owner','sales'].includes(row.role)}:{id:null,email:null,name:null,role:'guest',isAdmin:false,isStaff:false};
 }
 export async function createSession(db:DB,userId:string,request:Request){const token=newSessionToken(),now=new Date(),expires=new Date(now.getTime()+7*86400000).toISOString();await db.prepare('INSERT INTO sessions(token_hash,user_id,expires_at,created_at) VALUES(?,?,?,?)').bind(await sha256(token),userId,expires,now.toISOString()).run();return setSessionCookie(token,request);}
 export async function deleteSession(db:DB,request:Request){const token=cookie(request,cookieName);if(/^[a-f0-9]{64}$/.test(token))await db.prepare('DELETE FROM sessions WHERE token_hash=?').bind(await sha256(token)).run();return setSessionCookie('',request,true);}

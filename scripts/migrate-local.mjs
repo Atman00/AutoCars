@@ -26,3 +26,11 @@ else console.log('Database lokal sudah menggunakan skema AutoCars 0.3.');
 // Version 0.4: additive migration, safe to repeat.
 if(!inspect('crm_leads').length)migrate('drizzle/0003_autocars_v04.sql');
 else console.log('Database lokal sudah menggunakan skema AutoCars 0.4.');
+
+// Version 0.4.5: password reset tokens table.
+if(!inspect('password_resets').length)migrate('drizzle/0004_password_resets.sql');
+else console.log('Database lokal sudah menggunakan skema reset kata sandi.');
+
+// Version 0.4.7: synced favorites table.
+if(!inspect('favorites').length)migrate('drizzle/0005_favorites.sql');
+else console.log('Database lokal sudah menggunakan skema favorit tersinkron.');
